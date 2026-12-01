@@ -1,0 +1,93 @@
+name: Render and deploy site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'index.Rmd'
+      - 'about.Rmd'
+      - '_site.yml'
+      - 'notices.json'
+      - 'poster.html'
+      - 'card.html'
+      - 'logo.svg'
+      - 'assets/**'
+  pull_request:
+    paths:
+      - '*.Rmd'
+      - '_site.yml'
+      - 'notices.json'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  render-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ls7
+        uses: actions/checkout@v4
+
+      - name: Apply scheduled notices
+        run: python3 scripts/update_notices.py --notices notices.json index.Rmd index.html
+
+      - name: Set up R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Set up Pandoc
+        uses: r-lib/actions/setup-pandoc@v2
+
+      - name: Install distill
+        run: Rscript -e "install.packages(c('rmarkdown', 'distill'))"
+
+      - name: Render Distill site
+        run: Rscript -e "rmarkdown::render_site()"
+
+      - name: Commit rendered site to ls7
+        if: github.event_name != 'pull_request'
+        run: |
+          if git diff --quiet; then
+            echo "Rendered site is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.Rmd index.html about.html search.json site_libs
+          git commit -m "Render site [skip ci]"
+          git push
+
+      - name: Sync built site to bikefs/bikefs.github.io
+        if: github.event_name != 'pull_request' && env.DEPLOY_TOKEN != ''
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${DEPLOY_TOKEN}@github.com/bikefs/bikefs.github.io.git" /tmp/bikefs-site
+          rsync -av --delete \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='.gitignore' \
+            --exclude='designs' \
+            --exclude='scripts' \
+            --exclude='*.xcf' \
+            --exclude='*.Rproj' \
+            ./ /tmp/bikefs-site/ls7/
+          cd /tmp/bikefs-site
+          if git status --porcelain | grep -q .; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A ls7
+            git commit -m "Sync ls7 site from bikefs/ls7@${GITHUB_SHA::7}"
+            git push
+          else
+            echo "bikefs.github.io/ls7 is already up to date."
+          fi
+
+      - name: Note missing DEPLOY_TOKEN
+        if: github.event_name != 'pull_request' && env.DEPLOY_TOKEN == ''
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          echo "::warning::DEPLOY_TOKEN secret is not set; skipped syncing to bikefs/bikefs.github.io. Add a fine-grained PAT with Contents: Read & Write on bikefs/bikefs.github.io as DEPLOY_TOKEN in repo settings."

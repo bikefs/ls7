@@ -1,0 +1,43 @@
+name: Render print-ready designs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'designs/*.svg'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  render-pngs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install rsvg-convert and Inter font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin fonts-inter
+
+      - name: Render SVGs to print-ready PNGs
+        run: |
+          mkdir -p designs/print-ready
+          rsvg-convert -w 6000 -h 3000 designs/poster.svg -o designs/print-ready/poster.png
+          rsvg-convert -w 4500 -h 4500 designs/tshirt-front.svg -o designs/print-ready/tshirt-front.png
+          rsvg-convert -w 4500 -h 4500 designs/tshirt-back.svg -o designs/print-ready/tshirt-back.png
+          rsvg-convert -w 800 -h 733 designs/logo-white-transparent.svg -o designs/print-ready/tshirt-logo.png
+
+      - name: Commit updated PNGs
+        run: |
+          if git diff --quiet designs/print-ready; then
+            echo "Print-ready PNGs are already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add designs/print-ready/*.png
+          git commit -m "Regenerate print-ready PNGs from SVGs [skip ci]"
+          git push
